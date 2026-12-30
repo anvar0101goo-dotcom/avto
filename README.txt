@@ -1,22 +1,27 @@
-RENDER DEPLOY - TELEGRAM AUTO POST
+RENDER DEPLOYMENT
 
-1. Upload this folder to a NEW private GitHub repository.
-2. In Render choose New + -> Blueprint and connect that repository.
-3. Render reads render.yaml. Add BOT_TOKEN, API_ID, API_HASH and ADMIN_ID when prompted.
-4. Deploy the Background Worker.
-5. IMPORTANT: Telethon user session must be created on the persistent disk. In Render Shell run:
-   python main.py --login
-   Complete the phone/code/2FA prompts. The session will be stored under /var/data.
-6. Restart/redeploy the worker. Open your Telegram bot and send /start.
+Build Command:
+pip install -r requirements.txt
 
-Required environment variables:
-- BOT_TOKEN: a NEW token from @BotFather
-- API_ID and API_HASH: from https://my.telegram.org
-- ADMIN_ID: your Telegram numeric user ID
+Start Command:
+python main.py
 
-SECURITY:
-The original uploaded script contained credentials as fallback defaults. This deployment copy removes those defaults.
-Rotate/revoke the previously exposed bot token in @BotFather before deployment. Regenerate the Telegram API hash if you believe it was exposed. Never commit .env or session files to GitHub.
+Render service type: Background Worker.
+Add a Persistent Disk mounted at /var/data (important: Telethon session and SQLite DB must persist).
 
-PERSISTENCE:
-SQLite database and Telethon session are configured on /var/data. The Render persistent disk is required so they survive restarts. Persistent disks and always-on workers may require a paid Render plan.
+Environment Variables (Render -> Environment):
+BOT_TOKEN = BotFather token
+API_ID = numeric API ID from my.telegram.org
+API_HASH = API hash from my.telegram.org
+ADMIN_ID = your numeric Telegram user ID
+DATA_DIR = /var/data
+SESSION_NAME = /var/data/userbot_session
+DB_PATH = /var/data/autopost.db
+
+Telethon first-time login:
+Open Render Shell and run:
+python main.py --login
+Enter phone number, Telegram login code and 2FA password if asked. After successful login, restart the worker.
+
+Do not put real tokens or API secrets in GitHub. The code reads them from Render Environment Variables.
+The old credentials were present in the uploaded source file. Rotate/revoke the old bot token with BotFather and regenerate API credentials if they may have been exposed, then enter the NEW values in Render.

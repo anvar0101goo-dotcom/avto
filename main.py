@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import copy
 import logging
 import os
@@ -61,11 +61,12 @@ class Config:
 
 
 def load_config() -> Config:
-    bot_token = os.getenv("BOT_TOKEN", "").strip()
-    api_id_raw = os.getenv("API_ID", "").strip()
-    api_hash = os.getenv("API_HASH", "").strip()
+    # Environment variables ustun turadi; quyidagilar foydalanuvchi bergan standart qiymatlar.
+    bot_token = os.getenv("BOT_TOKEN", "8818998082:AAHYHJI3aHrj7h5vSFMnNPqMk2CgPStjxAA").strip()
+    api_id_raw = os.getenv("API_ID", "34574780").strip()
+    api_hash = os.getenv("API_HASH", "1327d16c4146c9204e636468409eb55d").strip()
     session_name = os.getenv("SESSION_NAME", "userbot_session").strip()
-    admin_id_raw = os.getenv("ADMIN_ID", "").strip()
+    admin_id_raw = os.getenv("ADMIN_ID", "7628857224").strip()
     db_path = os.getenv("DB_PATH", str(BASE_DIR / "autopost.db")).strip()
 
     if not all([bot_token, api_id_raw, api_hash, admin_id_raw]):
