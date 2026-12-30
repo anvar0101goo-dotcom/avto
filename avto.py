@@ -1,4 +1,5 @@
-﻿import asyncio
+import asyncio
+import contextlib
 import copy
 import logging
 import os
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import aiosqlite
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import CommandStart
@@ -21,6 +23,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from dotenv import load_dotenv
 from telethon import TelegramClient, events
+from telethon.sessions import StringSession
 from telethon.errors import (
     FloodWaitError,
     InviteHashExpiredError,
@@ -56,6 +59,7 @@ class Config:
     session_name: str
     admin_id: int
     db_path: str
+    session_string: str = ""
     album_delay: float = 1.6
     max_retries: int = 3
 
@@ -70,7 +74,7 @@ def load_config() -> Config:
 
     if not all([bot_token, api_id_raw, api_hash, admin_id_raw]):
         raise ValueError(
-            ".env faylida BOT_TOKEN, API_ID, API_HASH va ADMIN_ID to'liq kiritilishi shart!"
+            "Environment yoki .env faylida BOT_TOKEN, API_ID, API_HASH va ADMIN_ID to'liq kiritilishi shart!"
         )
 
     try:
@@ -86,6 +90,7 @@ def load_config() -> Config:
         session_name=str(BASE_DIR / session_name),
         admin_id=admin_id,
         db_path=db_path,
+        session_string=os.getenv("SESSION_STRING", "").strip(),
     )
 
 
@@ -572,17 +577,20 @@ USERNAME_PATTERN = re.compile(r"(?:https?://)?t\.me/([a-zA-Z0-9_]{4,})", re.IGNO
 
 
 class UserbotManager:
-    def __init__(self, session_name: str, api_id: int, api_hash: str):
-        self.client = TelegramClient(session_name, api_id, api_hash)
+    def __init__(self, session_name: str, api_id: int, api_hash: str, session_string: str = ""):
+        session = StringSession(session_string) if session_string else session_name
+        self.client = TelegramClient(session, api_id, api_hash)
 
     async def start(self) -> None:
         await self.client.connect()
         if not await self.client.is_user_authorized():
             raise RuntimeError(
                 "Telethon akkaunti avtorizatsiya qilinmagan! "
-                "Avval terminalda: python avto.py --login buyrug'ini ishga tushiring."
+                "Kompyuterda: python avto.py --login qiling va SESSION_STRING ni kiriting."
             )
         me = await self.client.get_me()
+        # Qayta ishga tushganda kanallar keshi bo'sh bo'ladi, shuni to'ldiradi
+        await self.client.get_dialogs()
         logger.info("Telethon userbot ishga tushdi: %s (@%s)", me.first_name, me.username)
 
     async def resolve_and_join_channel(
@@ -1312,11 +1320,30 @@ def create_admin_router(db: Database, userbot: UserbotManager, admin_id: int) ->
 # 7. ASOSIY ISHGA TUSHIRISH (Aiogram 3 + Telethon)
 # ==============================================================================
 async def login_userbot(cfg: Config) -> None:
-    client = TelegramClient(cfg.session_name, cfg.api_id, cfg.api_hash)
+    client = TelegramClient(StringSession(), cfg.api_id, cfg.api_hash)
     await client.start()
     me = await client.get_me()
     print(f"Avtorizatsiya muvaffaqiyatli: {me.first_name} (@{me.username})")
+    print("\nSESSION_STRING (hech kimga bermang!):\n")
+    print(client.session.save())
     await client.disconnect()
+
+
+async def start_health_server() -> Optional[web.AppRunner]:
+    """Render Web Service port ochilishini talab qiladi."""
+    port = os.getenv("PORT")
+    if not port:
+        return None
+
+    async def health(_: web.Request) -> web.Response:
+        return web.Response(text="OK")
+
+    app = web.Application()
+    app.router.add_get("/", health)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", int(port)).start()
+    return runner
 
 
 async def main() -> None:
@@ -1325,10 +1352,13 @@ async def main() -> None:
         await login_userbot(cfg)
         return
 
+    health_runner = await start_health_server()
     db = Database(cfg.db_path)
     await db.connect()
 
-    userbot = UserbotManager(cfg.session_name, cfg.api_id, cfg.api_hash)
+    userbot = UserbotManager(
+        cfg.session_name, cfg.api_id, cfg.api_hash, cfg.session_string
+    )
     await userbot.start()
 
     handler = PostHandler(userbot, db, cfg)
@@ -1347,7 +1377,7 @@ async def main() -> None:
             pass
 
     logger.info("AUTO POST MANAGER (PRO) ishga tushdi.")
-    polling_task = asyncio.create_task(dp.start_polling(bot))
+    polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
     telethon_task = asyncio.create_task(userbot.client.run_until_disconnected())
     signal_task = asyncio.create_task(stop_event.wait())
 
@@ -1360,7 +1390,10 @@ async def main() -> None:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
     finally:
-        await dp.stop_polling()
+        with contextlib.suppress(RuntimeError):
+            await dp.stop_polling()
+        if health_runner:
+            await health_runner.cleanup()
         await bot.session.close()
         if userbot.client.is_connected():
             await userbot.client.disconnect()
